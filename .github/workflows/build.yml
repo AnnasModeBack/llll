@@ -1,0 +1,66 @@
+name: Build WhatsApp Island Release APKs
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build APK (armeabi-v7a, arm64-v8a & universal)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Reassemble large files
+        if: hashFiles('.large_files_manifest.json') != ''
+        shell: python
+        run: |
+          import json, glob, os
+          with open('.large_files_manifest.json') as f:
+              _m = json.load(f)
+          for _it in _m:
+              _t = _it['path']
+              _ps = sorted(glob.glob(glob.escape(_t) + '.part*'))
+              if not _ps:
+                  continue
+              with open(_t, 'wb') as _o:
+                  for _p in _ps:
+                      with open(_p, 'rb') as _inp:
+                          _o.write(_inp.read())
+                      os.remove(_p)
+              print('Reassembled', _t)
+      - name: Pull LFS files
+        run: |
+          if [ -f .gitattributes ] && grep -q 'filter=lfs' .gitattributes; then
+            git lfs install || true
+            git lfs pull || true
+          fi
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Java JDK 17 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-cleanup: always
+
+      - name: Build Release APKs (ABI splits + universal)
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: List Built APKs
+        run: |
+          find app/build/outputs/apk -name "*.apk" -exec ls -lh {} \;
+
+      - name: Upload APK Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: WhatsApp-Island-v30-APKs
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 30
